@@ -334,11 +334,11 @@
 		}
 		"exec vote/gunrecoil_off.cfg"
 		{
-			"message" "枪械抖动(默认)"
+			"message" "枪械抖动"
 		}
 		"exec vote/gunrecoil_on.cfg"
 		{
-			"message" "枪械不抖动"
+			"message" "枪械不抖动(默认)"
 		}
 		"exec vote/inf_hp/inf_hp_on.cfg"
 		{

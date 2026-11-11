@@ -1,0 +1,221 @@
+"Games"
+{
+	"left4dead2"
+	{
+		"Offsets"
+		{
+			"Windows32"
+			{
+				"windows"	"1"
+				"linux"		"0"
+			}
+			"Linux32"
+			{
+				"windows"	"0"
+				"linux"		"1"
+			}
+		}
+		"Addresses"
+		{
+			"WriteInfosAddr"
+			{
+				"signature"	"WriteInfos"
+			}
+			"ServerFactoryAddr"
+			{
+				"signature"	"ServerFactory"
+			}
+			"EngineCreateBaselineAddr"
+			{
+				"signature"	"EngineCreateBaseline"
+			}
+			"EngineAdmissionAddr"
+			{
+				"signature"	"EngineAdmission"
+			}
+			"EngineHltvAddr"
+			{
+				"windows"
+				{
+					"signature"	"EngineHltv"
+				}
+			}
+			"EngineMessageAddr"
+			{
+				"signature"	"EngineMessage"
+			}
+			"EngineWriteBitsAddr"
+			{
+				"signature"	"EngineWriteBits"
+			}
+			"EngineWriteUnsignedAddr"
+			{
+				"windows"
+				{
+					"signature"	"EngineWriteUnsigned"
+				}
+			}
+			"EngineAllocAddr"
+			{
+				"linux"
+				{
+					"signature"	"EngineAlloc"
+				}
+			}
+			"ScratchAllocCallAddr"
+			{
+				"windows"
+				{
+					"signature"	"ScratchAllocCall"
+				}
+			}
+			"ScratchFreeCallAddr"
+			{
+				"windows"
+				{
+					// The feature starts at push edi; the E8 follows it.
+					"signature"	"ScratchFreeCall"
+					"offset"	"1"
+				}
+			}
+			"EngineCrcGlobalAddr"
+			{
+				"linux"
+				{
+					"signature"	"EngineCrcGlobal"
+				}
+				"windows"
+				{
+					// The CRC global is an absolute operand (mov [crc], edi).
+					"signature"	"EngineCrcGlobal"
+					"read"		"2"
+				}
+			}
+			"EngineServerObjectAddr"
+			{
+				"linux"
+				{
+					"signature"	"EngineServerObject"
+				}
+			}
+			"SendTableBufferAddr"
+			{
+				"windows"
+				{
+					// bf_write instance pushed to SV_WriteSendTables.
+					"signature"	"SendTableBuffer"
+					"read"		"6"
+				}
+			}
+			"GetModuleHandleCallAddr"
+			{
+				"windows"
+				{
+					// call [IAT slot], then the loaded import pointer.
+					"signature"	"GetModuleHandleCall"
+					"read"		"2"
+					"read"		"0"
+				}
+			}
+			"GetProcAddressCallAddr"
+			{
+				"windows"
+				{
+					"signature"	"GetProcAddressCall"
+					"read"		"2"
+					"read"		"0"
+				}
+			}
+		}
+		"Signatures"
+		{
+			"WriteInfos"
+			{
+				"library"	"engine"
+				"windows"	"\x55\x8B\xEC\x53\x8B\x5D\x2A\x8B\x43\x2A\x57\x8B\x7D\x2A\x50\x8B"
+				"linux"		"@_Z20SendTable_WriteInfosP9SendTableP8bf_write"
+			}
+			"ServerFactory"
+			{
+				"library"	"server"
+				"windows"	"@CreateInterface"
+				"linux"		"@CreateInterface"
+			}
+			"EngineCreateBaseline"
+			{
+				"library"	"engine"
+				"windows"	"\x55\x8B\xEC\xB8\xC4\x40\x00\x00\xE8\x2A\x2A\x2A\x2A\xA1\x2A\x2A\x2A\x2A\x33\xC5\x89\x45\xFC\x53\x56\x57"
+				"linux"		"@_Z17SV_CreateBaselinev"
+			}
+			"EngineAdmission"
+			{
+				"library"	"engine"
+				"windows"	"\x55\x8B\xEC\x83\xEC\x2A\x53\x33\xDB\x56\x8B\xF1\x38\x1D\x2A\x2A\x2A\x2A\x74\x2A\xA1\x2A\x2A\x2A"
+				"linux"		"@_ZN11CBaseClient14SendServerInfoEv"
+			}
+			"EngineHltv"
+			{
+				"library"	"engine"
+				"windows"	"\x55\x8B\xEC\x83\xEC\x70\x56\x8B\xF1\xE8\x2A\x2A\x2A\x2A\x39\x86\xC0\x00\x00\x00"
+			}
+			"EngineMessage"
+			{
+				"library"	"engine"
+				"windows"	"\x55\x8B\xEC\x56\x57\x8B\xF9\x8B\x87\x2A\x2A\x2A\x2A\x8B\x17\x6A\x01\x89\x47\x58\x8B\x42\x20\x6A\x06\xFF\xD0"
+				"linux"		"@_ZN13SVC_SendTable13WriteToBufferER8bf_write"
+			}
+			"EngineWriteBits"
+			{
+				"library"	"engine"
+				"windows"	"\x55\x8B\xEC\x83\xEC\x0C\x53\x8B\x5D\x08\x56\x8B\xF1\x8B\x46\x0C\x57\x8B\x7D\x0C\x03\xC7\x3B\x46\x08\x7E\x0F"
+				"linux"		"@_ZN8bf_write9WriteBitsEPKvi"
+			}
+			"EngineWriteUnsigned"
+			{
+				"library"	"engine"
+				"windows"	"\x55\x8B\xEC\x56\x8B\xF1\x8B\x4E\x0C\x8B\x46\x08\x57\x8B\x7D\x0C\x8D\x14\x39\x3B\xD0\x7E\x0D"
+			}
+			"EngineAlloc"
+			{
+				"library"	"engine"
+				"linux"		"@_ZL15default_bzallocPvii"
+			}
+			"ScratchAllocCall"
+			{
+				"library"	"engine"
+				"windows"	"\xE8\x2A\x2A\x2A\x2A\x6A\xFF\x56\x8B\xF8\x68\xA0\x7A\x03\x00\x57"
+			}
+			"ScratchFreeCall"
+			{
+				"library"	"engine"
+				"windows"	"\x57\xE8\x2A\x2A\x2A\x2A\x8B\x4D\xFC\x83\xC4\x04\x5F\x5E\x33\xCD\x5B\xE8\x2A\x2A\x2A\x2A\x8B\xE5\x5D\xC3"
+			}
+			"EngineCrcGlobal"
+			{
+				"library"	"engine"
+				"windows"	"\x89\x3D\x2A\x2A\x2A\x2A\x5F\x89\x15\x2A\x2A\x2A\x2A\x5E\xC3"
+				"linux"		"@g_SendTableCRC"
+			}
+			"EngineServerObject"
+			{
+				"library"	"engine"
+				"linux"		"@sv"
+			}
+			"SendTableBuffer"
+			{
+				"library"	"engine"
+				"windows"	"\x6A\xFF\x56\x50\x51\xB9\x2A\x2A\x2A\x2A\xE8\x2A\x2A\x2A\x2A"
+			}
+			"GetModuleHandleCall"
+			{
+				"library"	"engine"
+				"windows"	"\xFF\x15\x2A\x2A\x2A\x2A\x50\xFF\x15\x2A\x2A\x2A\x2A\x68"
+			}
+			"GetProcAddressCall"
+			{
+				"library"	"engine"
+				"windows"	"\xFF\x15\x2A\x2A\x2A\x2A\xA3\x2A\x2A\x2A\x2A\x3B\xC3\x75"
+			}
+		}
+	}
+}
