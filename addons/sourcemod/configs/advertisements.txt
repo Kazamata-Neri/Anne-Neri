@@ -48,7 +48,7 @@
 	"10"
 	{
 		"type"		"S"
-		"text"		"{LIGHTGREEN}本服包含{GREEN}克局自定义BGM{LIGHTGREEN}插件，可在投票选项{GREEN}没活硬整{LIGHTGREEN}中开启，音频文件可以找{GREEN}铵盐(QQ:2817547366)"
+		"text"		"{LIGHTGREEN}本服包含{GREEN}克局自定义BGM{LIGHTGREEN}插件，可在投票选项{GREEN}没活硬整{LIGHTGREEN}中开启，音频文件可以在{GREEN}铵盐群(QQ:212249543){GREEN}下载"
 	}
 	"11"
 	{
