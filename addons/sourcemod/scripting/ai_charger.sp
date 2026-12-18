@@ -10,6 +10,8 @@
 #define CVAR_FLAG FCVAR_NOTIFY
 #define NAV_MESH_HEIGHT 20.0
 #define FALL_DETECT_HEIGHT 120.0
+// 性能：昂贵查询（瞄准射线 / 最近生还者扫描 / 生还者计数）的刷新间隔（tick）
+#define CHARGER_SCAN_INTERVAL 3
 
 // Velocity
 enum VelocityOverride {
@@ -29,7 +31,7 @@ public Plugin myinfo =
 }
 
 // ConVars
-ConVar g_hAllowBhop, g_hBhopSpeed, g_hChargeDist, g_hExtraTargetDist, g_hAimOffset, g_hChargerTarget, g_hAllowMeleeAvoid, g_hChargerMeleeDamage, g_hChargeInterval;
+ConVar g_hAllowBhop, g_hBhopSpeed, g_hChargeDist, g_hExtraTargetDist, g_hAimOffset, g_hChargeAutoAim, g_hChargeAutoAimMinRange, g_hChargeAutoAimMaxRange, g_hChargerTarget, g_hAllowMeleeAvoid, g_hChargerMeleeDamage, g_hChargeInterval;
 // Float
 float
 	charge_interval[MAXPLAYERS + 1] = {0.0},
@@ -39,6 +41,12 @@ float
 bool can_attack_pinned[MAXPLAYERS + 1] = {false}, is_charging[MAXPLAYERS + 1] = {false};
 // Ints
 int survivor_num = 0, ranged_client[MAXPLAYERS + 1][MAXPLAYERS + 1], ranged_index[MAXPLAYERS + 1] = {0};
+// 性能：昂贵查询的结果缓存
+int g_iScanTick[MAXPLAYERS + 1];
+int g_iCachedTarget[MAXPLAYERS + 1];
+int g_iCachedNearestDist[MAXPLAYERS + 1];
+int g_iCachedClosest[MAXPLAYERS + 1];
+int g_iCachedSurvivorNum[MAXPLAYERS + 1];
 
 // Enums
 enum AimType
@@ -56,6 +64,9 @@ public void OnPluginStart()
 	g_hChargeDist = CreateConVar("ai_ChargerChargeDistance", "300.0", "Charger 只能在与目标小于这一距离时冲锋", CVAR_FLAG, true, 0.0);
 	g_hExtraTargetDist = CreateConVar("ai_ChargerExtraTargetDistance", "0,350", "Charger 会在这一范围内寻找其他有效的目标（中间用逗号隔开，不要有空格）", CVAR_FLAG);
 	g_hAimOffset = CreateConVar("ai_ChargerAimOffset", "180.0", "目标的瞄准水平与 Charger 处在这一范围内，Charger 不会冲锋", CVAR_FLAG, true, 0.0);
+	g_hChargeAutoAim = CreateConVar("ai_ChargeAutoAim", "0", "是否开启 Charger 撞击视角修正", CVAR_FLAG, true, 0.0, true, 1.0);
+	g_hChargeAutoAimMinRange = CreateConVar("ai_ChargeAutoAimMinRange", "200.0", "Charger 撞击视角修正最小范围", CVAR_FLAG, true, 0.0);
+	g_hChargeAutoAimMaxRange = CreateConVar("ai_ChargeAutoAimMaxRange", "300.0", "Charger 撞击视角修正最大范围", CVAR_FLAG, true, 0.0);
 	g_hAllowMeleeAvoid = CreateConVar("ai_ChargerMeleeAvoid", "0", "是否开启 Charger 近战回避", CVAR_FLAG, true, 0.0, true, 1.0);
 	g_hChargerMeleeDamage = CreateConVar("ai_ChargerMeleeDamage", "1", "Charger 血量小于这个值，将不会直接冲锋拿着近战的生还者", CVAR_FLAG, true, 0.0);
 	g_hChargerTarget = CreateConVar("ai_ChargerTarget", "1", "Charger目标选择：1=自然目标选择，2=优先取最近目标，3=优先撞人多处", CVAR_FLAG, true, 1.0, true, 2.0);
@@ -81,6 +92,12 @@ public void evt_PlayerSpawn(Event event, const char[] name, bool dontBroadcast)
 		// 牛生成时，将冲锋时间戳记为 0.0 - 冲锋 CD 的时间，否则由于刚开始小于冲锋 CD 会导致无法对没看着自身的目标挥拳而是直接冲锋
 		charge_interval[client] = 0.0 - g_hChargeInterval.FloatValue;
 		is_charging[client] = false;
+		// 性能：重置缓存，避免沿用上一世的数据
+		g_iScanTick[client] = 0;
+		g_iCachedTarget[client] = 0;
+		g_iCachedNearestDist[client] = -1;
+		g_iCachedClosest[client] = 0;
+		g_iCachedSurvivorNum[client] = 0;
 	}
 }
 // 主要
@@ -90,12 +107,27 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 	{
 		bool has_sight = view_as<bool>(GetEntProp(client, Prop_Send, "m_hasVisibleThreats"));
 		float self_pos[3] = {0.0}, vec_speed[3] = {0.0}, fclientEyeAngles[3] = {0.0}, cur_speed = 0.0;
-		int target = GetClientAimTarget(client, true), flags = GetEntityFlags(client), iNearestTarget = GetClosestSurvivor(self_pos), closet_survivor_distance = GetClosetSurvivorDistance(client), ability = GetEntPropEnt(client, Prop_Send, "m_customAbility");
 		GetClientAbsOrigin(client, self_pos);
 		GetClientEyeAngles(client, fclientEyeAngles);
 		GetEntPropVector(client, Prop_Data, "m_vecVelocity", vec_speed);
+		// 性能：GetClientAimTarget 是射线；GetClosetSurvivorDistance / GetClosestMobileSurvivor /
+		// GetSurvivorCount 都要扫全部客户端。原先每 tick 全做，改为每 CHARGER_SCAN_INTERVAL tick 刷新并缓存
+		if (g_iScanTick[client] >= CHARGER_SCAN_INTERVAL)
+		{
+			g_iScanTick[client] = 0;
+			g_iCachedTarget[client] = GetClientAimTarget(client, true);
+			g_iCachedNearestDist[client] = GetClosetSurvivorDistance(client);
+			g_iCachedClosest[client] = GetClosestMobileSurvivor(self_pos);
+			g_iCachedSurvivorNum[client] = GetSurvivorCount(true, false);
+		}
+		else
+		{
+			g_iScanTick[client]++;
+		}
+		int target = g_iCachedTarget[client], flags = GetEntityFlags(client), closet_survivor_distance = g_iCachedNearestDist[client], ability = GetEntPropEnt(client, Prop_Send, "m_customAbility");
+		int closet_survivor = g_iCachedClosest[client];
 		cur_speed = SquareRoot(Pow(vec_speed[0], 2.0) + Pow(vec_speed[1], 2.0));
-		survivor_num = GetSurvivorCount(true, false);
+		survivor_num = g_iCachedSurvivorNum[client];
 		// charge_interval 记录每次冲锋结束的时间戳
 		if (IsValidEntity(ability) && !is_charging[client] && GetEntProp(ability, Prop_Send, "m_isCharging") == 1)
 		{
@@ -110,6 +142,31 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 		if (buttons & IN_ATTACK)
 		{
 			vel[0] = vel[1] = vel[2] = 0.0;
+		}
+		//撞击视角修正
+		if(g_hChargeAutoAim.BoolValue)
+		{
+			if(IsCharging(client))
+			{
+				if(closet_survivor_distance >= g_hChargeAutoAimMinRange.IntValue && closet_survivor_distance <= g_hChargeAutoAimMaxRange.IntValue)
+				{
+					float new_target_pos[3] = {0.0};
+					GetClientAbsOrigin(closet_survivor, new_target_pos);
+					MakeVectorFromPoints(self_pos, new_target_pos, new_target_pos);
+					GetVectorAngles(new_target_pos, new_target_pos);
+					TeleportEntity(client, NULL_VECTOR, new_target_pos, NULL_VECTOR);
+					return Plugin_Changed;
+				}
+				else
+				{
+					NormalizeVector(vec_speed, vec_speed);
+					float vec_ang[3] = {0.0};
+					GetVectorAngles(vec_speed, vec_ang);
+					vec_ang[0] = 0.0;
+					TeleportEntity(client, NULL_VECTOR, vec_ang, NULL_VECTOR);
+					return Plugin_Changed;
+				}
+			}
 		}
 		// 建立在距离小于冲锋限制距离，有视野且生还者有效的情况下
 		if (closet_survivor_distance < g_hChargeDist.IntValue)
@@ -193,11 +250,11 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 				}
 			}
 		}
-		else if (!IsInChargeDuration(client) && GetEntProp(ability, Prop_Send, "m_isCharging") != 1)
+		if (!IsInChargeDuration(client) && GetEntProp(ability, Prop_Send, "m_isCharging") != 1)
 		{
 			buttons &= ~IN_ATTACK;
 			BlockCharge(client);
-			buttons |= IN_ATTACK2;
+			//buttons |= IN_ATTACK2;
 		}
 		// 连跳，并阻止冲锋，可以攻击被控的人的时，将最小距离置 0，连跳追上被控的人
 		//int bhopMinDist = can_attack_pinned[client] ? 0 : -1/*g_hChargeDist.IntValue*/;
@@ -209,26 +266,31 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 				buttons |= IN_JUMP;
 				if(buttons & IN_FORWARD)
 				{
-					Client_Push(client, fclientEyeAngles, g_hBhopSpeed.FloatValue, VelocityOverride:{VelocityOvr_None,VelocityOvr_None,VelocityOvr_None});
+					//Client_Push(client, fclientEyeAngles, g_hBhopSpeed.FloatValue, VelocityOverride:{VelocityOvr_None,VelocityOvr_None,VelocityOvr_None});
+					Client_Push(client, fclientEyeAngles, g_hBhopSpeed.FloatValue, view_as<VelocityOverride>({VelocityOvr_None, VelocityOvr_None, VelocityOvr_None}));
 				}
 				else if(buttons & IN_BACK)
 				{
 					fclientEyeAngles[1] += 180.0;
-					Client_Push(client, fclientEyeAngles, g_hBhopSpeed.FloatValue*2, VelocityOverride:{VelocityOvr_None,VelocityOvr_None,VelocityOvr_None});
+					//Client_Push(client, fclientEyeAngles, g_hBhopSpeed.FloatValue*2, VelocityOverride:{VelocityOvr_None,VelocityOvr_None,VelocityOvr_None});
+					Client_Push(client, fclientEyeAngles, g_hBhopSpeed.FloatValue*2, view_as<VelocityOverride>({VelocityOvr_None, VelocityOvr_None, VelocityOvr_None}));
 				}
 				else if(buttons & IN_MOVELEFT)
 				{
 					fclientEyeAngles[1] += 45.0;
-					Client_Push(client, fclientEyeAngles, g_hBhopSpeed.FloatValue, VelocityOverride:{VelocityOvr_None,VelocityOvr_None,VelocityOvr_None});
+					//Client_Push(client, fclientEyeAngles, g_hBhopSpeed.FloatValue, VelocityOverride:{VelocityOvr_None,VelocityOvr_None,VelocityOvr_None});
+					Client_Push(client, fclientEyeAngles, g_hBhopSpeed.FloatValue, view_as<VelocityOverride>({VelocityOvr_None, VelocityOvr_None, VelocityOvr_None}));
 				}
 				else if(buttons & IN_MOVERIGHT)
 				{
 					fclientEyeAngles[1] += -45.0;
-					Client_Push(client, fclientEyeAngles, g_hBhopSpeed.FloatValue, VelocityOverride:{VelocityOvr_None,VelocityOvr_None,VelocityOvr_None});
+					//Client_Push(client, fclientEyeAngles, g_hBhopSpeed.FloatValue, VelocityOverride:{VelocityOvr_None,VelocityOvr_None,VelocityOvr_None});
+					Client_Push(client, fclientEyeAngles, g_hBhopSpeed.FloatValue, view_as<VelocityOverride>({VelocityOvr_None, VelocityOvr_None, VelocityOvr_None}));
 				}
 				else
 				{
-					Client_Push(client, fclientEyeAngles, g_hBhopSpeed.FloatValue, VelocityOverride:{VelocityOvr_None,VelocityOvr_None,VelocityOvr_None});
+					//Client_Push(client, fclientEyeAngles, g_hBhopSpeed.FloatValue, VelocityOverride:{VelocityOvr_None,VelocityOvr_None,VelocityOvr_None});
+					Client_Push(client, fclientEyeAngles, g_hBhopSpeed.FloatValue, view_as<VelocityOverride>({VelocityOvr_None, VelocityOvr_None, VelocityOvr_None}));
 				}
 				//return Plugin_Continue;
 			}
@@ -467,16 +529,25 @@ bool IsInChargeDuration(int client)
 {
 	return view_as<bool>((GetGameTime() - (g_hChargeInterval.FloatValue + charge_interval[client])) < 0.0);
 }
+
+// 牛是否在冲锋
+bool IsCharging(int client) 
+{
+	int ability = GetEntPropEnt(client, Prop_Send, "m_customAbility");
+	return GetEntProp(ability, Prop_Send, "m_isCharging");
+}
+
 // 查找范围内可视的有效的（未倒地，未死亡，未被控）的玩家
 int FindRangedClients(int client, float min_range, float max_range)
 {
 	int index = 0;
+	// 性能：自身眼睛位置是循环不变量，提到循环外，避免每个生还者都重复取一次
+	float self_eye_pos[3] = {0.0}, target_eye_pos[3] = {0.0}, dist = 0.0;
+	GetClientEyePosition(client, self_eye_pos);
 	for (int i = 1; i <= MaxClients; i++)
 	{
 		if (IsClientConnected(i) && IsClientInGame(i) && GetClientTeam(i) == view_as<int>(TEAM_SURVIVOR) && IsPlayerAlive(i) && !IsClientIncapped(i))
 		{
-			float self_eye_pos[3] = {0.0}, target_eye_pos[3] = {0.0}, dist = 0.0;
-			GetClientEyePosition(client, self_eye_pos);
 			GetClientEyePosition(i, target_eye_pos);
 			dist = GetVectorDistance(self_eye_pos, target_eye_pos);
 			if (dist >= min_range && dist <= max_range)
@@ -675,8 +746,8 @@ void getOtherRangedTarget()
 	}
 }
 
-// 有目的性选择最近生还
-int GetClosestSurvivor(float refpos[3], int excludeSur = -1)
+// 有目的性选择最近有效(未被控、未倒地、未在起身、未被撞飞)的生还
+int GetClosestMobileSurvivor(float refpos[3], int excludeSur = -1)
 {
 	float surPos[3];	int closetSur = GetRandomSurvivor();
 	if (closetSur == 0)
@@ -687,7 +758,7 @@ int GetClosestSurvivor(float refpos[3], int excludeSur = -1)
 	int iClosetAbsDisplacement = RoundToNearest(GetVectorDistance(refpos, surPos));
 	for (int client = 1; client < MaxClients; client++)
 	{
-		if (IsSurvivor(client) && IsPlayerAlive(client) && client != excludeSur)
+		if (IsSurvivor(client) && IsPlayerAlive(client) && !IsClientPinned(client) && !Is_InGetUp_Or_Incapped(client) /*&& !isSurvivorImpactingByCharger(client) */&& client != excludeSur)
 		{
 			GetClientAbsOrigin(client, surPos);
 			int iAbsDisplacement = RoundToNearest(GetVectorDistance(refpos, surPos));

@@ -103,6 +103,7 @@ public Action OnPlayerRunCmd(int spitter, int& buttons, int& impulse, float vel[
 	GetClientEyeAngles(spitter, fclientEyeAngles);
 	curSpeed = SquareRoot(Pow(velVec[0], 2.0) + Pow(velVec[1], 2.0));
 	//targetDist = GetClosetSurvivorDistance(spitter);
+	buttons |= IN_ATTACK2;
 	if (GetEntityMoveType(spitter) & MOVETYPE_LADDER)
 	{
 		buttons &= ~IN_JUMP;
@@ -454,6 +455,8 @@ int getTargetByPriority()
 		}
 	}
 	// 没有人被控，选取路程最高的玩家
+	int flowTarget = -1;
+	bool useFlowTarget = false;
 	if (!IsValidSurvivor(pummelTarget) && !IsValidSurvivor(pouncedTarget) && !IsValidSurvivor(pulledTarget) && !IsValidSurvivor(jockedTarget))
 	{
 		// 没有活着的生还者，返回 -1
@@ -466,14 +469,14 @@ int getTargetByPriority()
 		flowList.Sort(Sort_Descending, Sort_Float);
 		if (flowList.Length >= 2)
 		{
-			i = flowList.Get(0, 1);
-			delete flowList;
-			if(!IsClientIncapped(i))
-			{
-				return i;
-			}
+			flowTarget = flowList.Get(0, 1);
+			useFlowTarget = !IsClientIncapped(flowTarget);
 		}
 	}
+	// 【修复】原实现只在部分分支 delete flowList，其余 return 路径会把句柄漏掉；
+	// 该函数由 1 秒循环定时器调用，长时间运行会持续泄漏 ArrayList 句柄。
+	delete flowList;
+	if (useFlowTarget) { return flowTarget; }
 	// 根据优先级选取被控玩家
 	for (i = 0; i < 6; i++)
 	{

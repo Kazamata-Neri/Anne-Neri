@@ -26,6 +26,8 @@ public Plugin myinfo =
 #define POUNCE_LFET 0
 #define POUNCE_RIGHT 1
 #define DEBUG 0
+// 性能：z_lunge_up 的刷新间隔（tick）。原先每 tick 都 FindConVar + 写 cvar，开销大
+#define LUNGE_UP_REFRESH_TICKS 10
 
 // 基本 cvar
 ConVar
@@ -42,6 +44,7 @@ ConVar
 	g_hWallDetectDistance,
 	g_hAnglePounceCount,
 	g_hNoSightRevise,
+	g_hForcePounceAngle,
 	g_hRandonLungeUp;
 
 // 其他 cvar
@@ -52,7 +55,9 @@ ConVar
 	g_hPounceGiveUpRange,
 	g_hPounceSilenceRange,
 	g_hCommitAttackRange,
-	g_hLungePower;
+	g_hLungePower,
+	// 性能：缓存 z_lunge_up 句柄，避免每 tick FindConVar
+	g_hLungeUp;
 bool
 	ignoreCrouch,
 	hasQueuedLunge[MAXPLAYERS + 1],
@@ -66,7 +71,9 @@ float
 	noSightPounceHeight;
 int
 	anglePounceCount[MAXPLAYERS + 1][2],
-	hunterCurrentTarget[MAXPLAYERS + 1];
+	hunterCurrentTarget[MAXPLAYERS + 1],
+	// 性能：z_lunge_up 距上次刷新的 tick 计数
+	g_iLungeUpTick[MAXPLAYERS + 1];
 
 public void OnPluginStart()
 {
@@ -76,13 +83,14 @@ public void OnPluginStart()
 	g_hPounceAngleStd = CreateConVar("ai_hunter_angle_std", "10.0", "与基本角度允许的偏差范围", CVAR_FLAG, true, 0.0);
 	g_hStraightPounceDistance = CreateConVar("ai_hunter_straight_pounce_distance", "90.0", "hunter 允许直扑的范围", CVAR_FLAG, true, 0.0);
 	g_hAimOffset = CreateConVar("ai_hunter_aim_offset", "180.0", "与目标水平角度在这一范围内且在直扑范围外，ht 不会直扑", CVAR_FLAG, true, 0.0, true, 360.0);
-	g_hNoSightPounceRange = CreateConVar("ai_hunter_no_sign_pounce_range", "1000,250", "hunter 不可见目标时允许飞扑的范围（水平，垂直，逗号分隔，0,0 | x,0 | 0,x=禁用 0 的部分）", CVAR_FLAG);
+	g_hNoSightPounceRange = CreateConVar("ai_hunter_no_sign_pounce_range", "10,10", "hunter 不可见目标时允许飞扑的范围（水平，垂直，逗号分隔，0,0 | x,0 | 0,x=禁用 0 的部分）", CVAR_FLAG);
 	g_hBackVision = CreateConVar("ai_hunter_back_vision", "0", "hunter 处在空中时视角背对生还者的概率，0=禁用", CVAR_FLAG, true, 0.0, true, 100.0);
 	g_hMeleeFirst = CreateConVar("ai_hunter_melee_first", "1", "hunter 每次准备突袭时是否先按右键（最小最大距离，逗号分隔，0=禁用）");
-	g_hHighPounceHeight = CreateConVar("ai_hunter_high_pounce", "400", "hunter 在与目标多高时会直扑目标", CVAR_FLAG, true, 0.0);
+	g_hHighPounceHeight = CreateConVar("ai_hunter_high_pounce", "300", "hunter 在与目标多高时会直扑目标", CVAR_FLAG, true, 0.0);
 	g_hWallDetectDistance = CreateConVar("ai_hunter_wall_detect_distance", "100", "hunter 视线前方有墙体，有多少概率飞向墙体", CVAR_FLAG, true, 0.0);
 	g_hAnglePounceCount = CreateConVar("ai_hunter_angle_diff", "3", "hunter 进行由随机数生成器生成角度侧飞时，左右飞的次数差不能大于这个值", CVAR_FLAG, true, 0.0);
 	g_hNoSightRevise = CreateConVar("ai_hunter_sight_revise", "0", "hunter 是否看着自己速度方向移动而不是看向生还者", CVAR_FLAG, true, 0.0, true, 1.0);
+	g_hForcePounceAngle = CreateConVar("ai_hunter_force_pounce_angle", "0", "强制将突袭方向向量设置为到目标方向，代替视角锁定", CVAR_FLAG, true, 0.0, true, 1.0);
 	g_hRandonLungeUp = CreateConVar("ai_hunter_randon_lunge_up", "0", "是否随机高低飞", CVAR_FLAG, true, 0.0, true, 1.0);
 	// 挂钩 cvar 变动
 	//g_hMeleeFirst.AddChangeHook(meleeFirstRangeChangedHandler);
@@ -95,6 +103,7 @@ public void OnPluginStart()
 	g_hPounceSilenceRange = FindConVar("z_pounce_silence_range");
 	g_hCommitAttackRange = FindConVar("hunter_committed_attack_range");
 	g_hLungePower = FindConVar("z_lunge_power");
+	g_hLungeUp = FindConVar("z_lunge_up");
 	// 挂钩事件
 	HookEvent("player_spawn", playerSpawnHandler);
 	HookEvent("ability_use", abilityUseHandler);
@@ -189,7 +198,7 @@ public Action OnPlayerRunCmd(int hunter, int& buttons, int& impulse, float vel[3
 	GetEntPropVector(hunter, Prop_Data, "m_vecVelocity", vec_speed);
 	cur_speed = SquareRoot(Pow(vec_speed[0], 2.0) + Pow(vec_speed[1], 2.0));
 
-	// 没有视野的情况, 如果开启了视角修正, 在地上的情况则看向自己移动方向
+	// 如果开启了视角修正, 在地上的情况则看向自己移动方向
 	if (g_hNoSightRevise.BoolValue && !(GetEntityMoveType(hunter) & MOVETYPE_LADDER) && cur_speed > 50)
 	{
 		NormalizeVector(vecSpeed, vecSpeed);
@@ -199,10 +208,18 @@ public Action OnPlayerRunCmd(int hunter, int& buttons, int& impulse, float vel[3
 	}
 
 	// 随机高低飞
-	if(g_hRandonLungeUp.BoolValue)
+	// 性能：原实现每 tick 都 FindConVar 并写 cvar（字符串查表 + cvar 变更），改为缓存句柄 + 限频刷新
+	if(g_hRandonLungeUp.BoolValue && g_hLungeUp != null)
 	{
-		int Magnification = GetRandomInt(4,12);
-		FindConVar("z_lunge_up").IntValue = 25 * Magnification;
+		if (g_iLungeUpTick[hunter] >= LUNGE_UP_REFRESH_TICKS)
+		{
+			g_iLungeUpTick[hunter] = 0;
+			g_hLungeUp.IntValue = 25 * GetRandomInt(4, 12);
+		}
+		else
+		{
+			g_iLungeUpTick[hunter]++;
+		}
 	}
 	
 	// 开启飞扑时背身
@@ -282,11 +299,11 @@ public Action OnPlayerRunCmd(int hunter, int& buttons, int& impulse, float vel[3
 		hasQueuedLunge[hunter] = false;
 	}
 	// hunter 在梯子上，禁止跳和蹲
-	if (GetEntityMoveType(hunter) & MOVETYPE_LADDER)
+	/*if (GetEntityMoveType(hunter) & MOVETYPE_LADDER)
 	{
 		buttons &= ~IN_JUMP;
 		buttons &= ~IN_DUCK;
-	}
+	}*/
 	return Plugin_Changed;
 }
 
@@ -295,6 +312,7 @@ public void playerSpawnHandler(Event event, const char[] name, bool dontBroadcas
 	int client = GetClientOfUserId(event.GetInt("userid"));
 	if (!isValidHunter(client)) { return; }
 	hasQueuedLunge[client] = canBackVision[client][0] = canBackVision[client][1] = false;
+	g_iLungeUpTick[client] = 0;
 	canLungeTime[client] = 0.0;
 	anglePounceCount[client][POUNCE_LFET] = anglePounceCount[client][POUNCE_RIGHT] = 0;
 }
@@ -367,7 +385,7 @@ public void hunterOnPounce(int hunter)
 	GetClientAbsOrigin(target, targetPos);
 	// 目标正在看着 hunter 且距离大于直扑限制距离同时高度小于直接高扑的高度，侧飞
 	// 目标没有正在看着 hunter 且垂直距离大于高扑限制高度时，直扑
-	if (isVisibleTo(hunter, target, g_hAimOffset.FloatValue) && (GetClientDistance(hunter, target) > g_hStraightPounceDistance.IntValue || FloatAbs(targetPos[2] - selfPos[2]) < g_hHighPounceHeight.FloatValue))
+	if (/*isVisibleTo(hunter, target, g_hAimOffset.FloatValue) && */(GetClientDistance(hunter, target) > g_hStraightPounceDistance.IntValue || FloatAbs(targetPos[2] - selfPos[2]) < g_hHighPounceHeight.FloatValue))
 	{
 		#if DEBUG
 			PrintToConsoleAll("[Ai-Hunter]：与最近目标：%N 距离：%d，高度：%.2f 可以侧飞", target, GetClientDistance(hunter, target), FloatAbs(targetPos[2] - selfPos[2]));
@@ -454,28 +472,25 @@ bool isValidHunter(int client)
 static int getClosestSurvivor(int client)
 {
 	if (!isValidHunter(client)) { return INVALID_CLIENT; }
-	static int i;
-	static float selfPos[3], targetPos[3];
-	static ArrayList targetList;
-	targetList = new ArrayList(2);
+	// 性能：单趟遍历取最小值，不再分配 ArrayList、不再排序
+	float selfPos[3] = {0.0}, targetPos[3] = {0.0}, dist = 0.0;
 	GetClientAbsOrigin(client, selfPos);
-	for (i = 1; i <= MaxClients; i++)
+	int best = INVALID_CLIENT;
+	float bestDist = -1.0;
+	for (int i = 1; i <= MaxClients; i++)
 	{
 		if (!IsClientInGame(i) || GetClientTeam(i) != TEAM_SURVIVOR || !IsPlayerAlive(i) || IsClientPinned(i)) { continue; }
 		GetEntPropVector(i, Prop_Send, "m_vecOrigin", targetPos);
 		// 获取目标时，如果不可见目标，则跳过这个不可见的最近目标
 		if (!L4D2_IsVisibleToPlayer(client, TEAM_INFECTED, i, INVALID_NAV_AREA, targetPos)) { continue; }
-		targetList.Set(targetList.Push(GetVectorDistance(selfPos, targetPos)), i, 1);
+		dist = GetVectorDistance(selfPos, targetPos);
+		if (bestDist < 0.0 || dist < bestDist)
+		{
+			bestDist = dist;
+			best = i;
+		}
 	}
-	if (targetList.Length < 1)
-	{
-		delete targetList;
-		return INVALID_CLIENT;
-	}
-	targetList.Sort(Sort_Ascending, Sort_Float);
-	i = targetList.Get(0, 1);
-	delete targetList;
-	return i;
+	return best;
 }
 
 stock bool isSurvivorWatchingHunter(int hunter, int target, float offset)
@@ -534,7 +549,7 @@ void angleLunge(int hunter, int target, int lungeEntity, float turnAngle)
 	GetEntPropVector(lungeEntity, Prop_Send, "m_queuedLunge", lungeVec);
 	turnAngle = DegToRad(turnAngle);
 	// hunter 和目标都有效
-	if (isValidHunter(hunter) && IsValidSurvivor(target) && IsPlayerAlive(target) && g_hNoSightRevise.BoolValue)
+	if (isValidHunter(hunter) && IsValidSurvivor(target) && IsPlayerAlive(target) && g_hForcePounceAngle.BoolValue)
 	{
 		static float
 			selfPos[3],
@@ -591,8 +606,8 @@ void getNoSightPounceRange()
 	g_hNoSightPounceRange.GetString(cvarStr, sizeof(cvarStr));
 	if (IsNullString(cvarStr))
 	{
-		noSightPounceRange = 1000.0;
-		noSightPounceHeight = 250.0;
+		noSightPounceRange = 10.0;
+		noSightPounceHeight = 10.0;
 		return;
 	}
 	ExplodeString(cvarStr, ",", tempStr, 2, sizeof(tempStr[]));

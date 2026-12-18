@@ -1,0 +1,249 @@
+"Games"
+{
+	"left4dead2"
+	{
+		"MemPatches"
+		{
+			"MinigunFire::NoRandomGate1"
+			{
+				"signature"	"Minigun::Fire"
+				"linux"
+				{
+					"offset"	"203h"
+					"verify"	"\x83\xF8\x19"
+					"patch"		"\x83\xF8\x64"
+				}
+			}
+			"MinigunFire::NoRandomGate2"
+			{
+				"signature"	"Minigun::Fire"
+				"linux"
+				{
+					"offset"	"7FFh"
+					"verify"	"\x83\xF8\x19"
+					"patch"		"\x83\xF8\x64"
+				}
+			}
+			"MinigunFire::NoRandomGate3"
+			{
+				"signature"	"Minigun::Fire"
+				"linux"
+				{
+					"offset"	"DAFh"
+					"verify"	"\x83\xF8\x19"
+					"patch"		"\x83\xF8\x64"
+				}
+			}
+			"MinigunFire::NoRandomGate1And3Win"
+			{
+				"signature" "MinigunFire::TryDamageTarget"
+				"windows"
+				{
+					"offset" "69h"
+					"verify" "\x83\xF8\x19"
+					"patch"  "\x83\xF8\x64"
+				}
+			}
+			"MinigunFire::NoRandomGate2Win"
+			{
+				"signature" "MinigunFire::TryDamageBots"
+				"windows"
+				{
+					"offset" "9Eh"
+					"verify" "\x83\xF8\x19"
+					"patch"  "\x83\xF8\x64"
+				}
+			}
+		}
+		"Functions"
+		{
+			"DHook::CItemBaseUpgradePack::OnActionComplete"
+			{
+				"signature"		"ItemBaseUpgradePack::OnActionComplete"
+                "linux"
+				{ 
+					"callconv" "cdecl"
+				}
+                "windows"
+				{ 
+					"callconv" "stdcall"
+				}
+				"return"		"void"
+				"this"			"ignore"
+				"arguments"
+				{
+					"pThis"
+					{
+						"type"	"cbaseentity"
+						"windows"
+						{ 
+							"register" "ecx"
+						} 
+					}
+					"pPlayer"
+					{
+						"type"	"cbaseentity"
+					}
+					"entity"
+					{
+						"type"	"cbaseentity"
+					}
+				}
+			}
+			"DHook::INextBot::IsEnemy"
+			{
+				"signature"	"INextBot::IsEnemy"
+				"callconv" 	"cdecl"
+				"return"	"bool"
+				"this"		"ignore"
+				"arguments"
+				{
+					"pThis"
+					{
+						"type"	"int"
+					}
+					"target"
+					{
+						"type"	"cbaseentity"
+					}
+				}
+			}
+			"TestHook1"
+			{
+				"signature"		"MountedGun::Fire"
+				"callconv"		"cdecl"
+				"return"		"void"
+				"this"			"ignore"
+				"arguments"
+				{
+					"e1"
+					{
+						"type"	"cbaseentity"
+					}
+					"e2"
+					{
+						"type"	"cbaseentity"
+					}
+					"v1"
+					{
+						"type"	"vectorptr"
+					}
+					"v2"
+					{
+						"type"	"vectorptr"
+					}
+					"v3"
+					{
+						"type"	"vectorptr"
+					}
+					"f"
+					{
+						"type"	"float"
+					}
+					"b"
+					{
+						"type"	"bool"
+					}
+				}
+			}
+			"TestHook2"
+			{
+				"signature"		"CPropMountedGun::UpdateHeat"
+				"callconv"		"cdecl"
+				"return"		"void"
+				"this"			"ignore"
+				"arguments"
+				{
+					"e1"
+					{
+						"type"	"cbaseentity"
+					}
+					"f1"
+					{
+						"type"	"float"
+					}
+				}
+			}
+		}
+		"Offsets"
+		{
+			"GetEntity"
+			{
+				"linux"		"45"
+				"windows"	"44"
+			}
+			"ArrayBase"
+			{
+				"linux"		"4"
+				"windows"	"8"
+			}
+			"StartIndex"
+			{
+				"linux"		"16"
+				"windows"	"20"
+			}
+			"OS"
+			{
+				"linux"		"1"
+				"windows"	"0"
+			}
+		}
+		"Signatures"
+		{
+			"MountedGun::Fire"
+			{
+				"library"	"server"
+				"linux"		"@_Z14MountedGunFireP13CTerrorPlayerP15CPropMountedGunRK6VectorS5_S5_fb"
+				"windows"	"\x53\x8B\xDC\x83\xEC\x08\x83\xE4\xF0\x83\xC4\x04\x55\x8B\x6B\x04\x89\x6C\x24\x04\x8B\xEC\x81\xEC\x78\x01\x00\x00\xA1\x2A\x2A\x2A\x2A\x33\xC5\x89\x45\xFC\x8B\x4B\x08"
+				/* 53 8B DC 83 EC 08 83 E4 F0 83 C4 04 55 8B 6B 04 89 6C 24 04 8B EC 81 EC 78 01 00 00 A1 ? ? ? ? 33 C5 89 45 FC 8B 4B 08 */
+				/* CPropMountedGun::Use -> CPropMountedGun::FireThink -> MountedGunFire */
+			}
+			"CPropMountedGun::UpdateHeat"
+			{
+				"library"	"server"
+				"linux"		"@_ZN15CPropMountedGun10UpdateHeatEf"
+			}
+			"Minigun::Fire"
+			{
+				"library"	"server"
+				"linux"		"@_Z11MinigunFireP13CTerrorPlayerP12CPropMinigunRK6VectorS5_RK6QAnglefb"
+				"windows"	"\x55\x8B\xEC\x81\xEC\x2C\x01\x00\x00\xA1\x2A\x2A\x2A\x2A\x33\xC5\x89\x45\xFC\x8B\x45\x0C"
+				/* 55 8B EC 81 EC 2C 01 00 00 A1 ? ? ? ? 33 C5 89 45 FC 8B 45 0C */
+				/* 搜索字符串 AMMO_TYPE_MINIGUN ; 被两条call指令夹在中间 */
+			}
+			"NextBotManager::TheNextBots"
+			{
+				"library"	"server"
+				"linux"		"@_Z11TheNextBotsv"
+				"windows"	"\xB8\x01\x00\x00\x00\x84\x05\x2A\x2A\x2A\x2A\x0F\x85\x2A\x2A\x2A\x2A\x09\x05\x2A\x2A\x2A\x2A\x33\xC0"
+				/* B8 01 00 00 00 84 05 ? ? ? ? 0F 85 ? ? ? ? 09 05 ? ? ? ? 33 C0 */
+				/* CTerrorPlayer::OnHitByVomitJar -> NextBotManager::TheNextBots */
+			}
+			"ItemBaseUpgradePack::OnActionComplete"
+			{
+				"library"	"server"
+				"linux"		"@_ZN20CItemBaseUpgradePack16OnActionCompleteEP13CTerrorPlayerP11CBaseEntity"
+				"windows"	"\x55\x8B\xEC\x81\xEC\xC8\x01\x00\x00\xA1\x2A\x2A\x2A\x2A\x33\xC5\x89\x45\xFC\x53"
+				/* 55 8B EC 81 EC C8 01 00 00 A1 ? ? ? ? 33 C5 89 45 FC 53 */
+				/* 搜索字符串 upgrade_pack_used */
+			}
+			"MinigunFire::TryDamageTarget"
+			{
+				"library"	"server"
+				"windows"	"\x55\x8B\xEC\x81\xEC\x18\x01\x00\x00\xA1\x2A\x2A\x2A\x2A\x33\xC5\x89\x45\xFC\x53\x56\x8B\x75\x08\x57\x8B\xF9"
+				/* 55 8B EC 81 EC 18 01 00 00 A1 ? ? ? ? 33 C5 89 45 FC 53 56 8B 75 08 57 8B F9 */
+			}
+			"MinigunFire::TryDamageBots"
+			{
+				"library"	"server"
+				"windows"	"\x55\x8B\xEC\x81\xEC\x38\x01\x00\x00\xA1\x2A\x2A\x2A\x2A\x33\xC5\x89\x45\xFC\x0F\xB7\x41\x14"
+				/* 55 8B EC 81 EC 38 01 00 00 A1 ? ? ? ? 33 C5 89 45 FC 0F B7 41 14 */
+			}
+			"INextBot::IsEnemy"
+			{
+				"library"	"server"
+				"linux"		"@_ZNK8INextBot7IsEnemyEPK20CBaseCombatCharacter"
+			}
+		}
+	}
+}

@@ -63,13 +63,13 @@ enum AimType
 };
 
 // ConVars
-ConVar g_hPlayBackRate;
+ConVar g_hPlayBackRate, g_hPlayControl;
 // Ints
 int g_iState[MAXPLAYERS + 1][8];
 // Floats
 float g_fPlayBackRate, g_fDelay[MAXPLAYERS + 1][8], g_fSiAttackTime, g_fMoveGrad[MAXPLAYERS + 1][3], g_fMoveSpeed[MAXPLAYERS + 1], g_fPos[MAXPLAYERS + 1][3];
 // Bools
-bool g_bAiEnable[MAXPLAYERS + 1];
+bool g_bPlayControl, g_bAiEnable[MAXPLAYERS + 1];
 
 public Plugin myinfo = 
 {
@@ -83,8 +83,14 @@ public Plugin myinfo =
 public void OnPluginStart()
 {
 	g_hPlayBackRate = CreateConVar("ai_TankSequencePlayBackRate", "3", "坦克攀爬动画加速速率", FCVAR_NOTIFY, true, 0.0);
+	g_hPlayControl =  CreateConVar("ai_TankControl", "0", "是否允许控制tank丢石头操作", FCVAR_NOTIFY, true, 0.0);
+
 	g_hPlayBackRate.AddChangeHook(ConVarChanged_Cvars);
+	g_hPlayControl.AddChangeHook(ConVarChanged_Cvars);
+
 	g_fPlayBackRate = g_hPlayBackRate.FloatValue;
+	g_bPlayControl = g_hPlayControl.BoolValue;
+
 	HookEvent("round_start", evt_RoundStart, EventHookMode_Post);
 	HookEvent("player_spawn", evt_PlayerSpawn, EventHookMode_Post);
 	HookEvent("tank_spawn", evt_TankSpawn, EventHookMode_Post);
@@ -93,6 +99,7 @@ public void OnPluginStart()
 void ConVarChanged_Cvars(ConVar convar, const char[] oldValue, const char[] newValue)
 {
 	g_fPlayBackRate = g_hPlayBackRate.FloatValue;
+	g_bPlayControl = g_hPlayControl.BoolValue;
 }
 
 // 向量绘制
@@ -209,7 +216,7 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 	{
 		int zombieclass = GetZombieClass(client);
 		Action react = Plugin_Continue;
-		if (zombieclass == ZC_TANK)
+		if (g_bPlayControl && zombieclass == ZC_TANK)
 		{
 			react = OnTankRunCmd(client, buttons, vel, angles);
 		}
@@ -320,7 +327,7 @@ public Action OnJockeyRunCmd(int client, int &buttons, float vel[3], float angle
 				angles[0] = GetRandomFloat(-10.0, 0.0);
 				TeleportEntity(client, NULL_VECTOR, angles, NULL_VECTOR);
 			}
-			buttons |= IN_JUMP;
+			//buttons |= IN_JUMP;
 			switch (GetRandomInt(0, 2))
 			{
 				case 0:
@@ -1011,12 +1018,12 @@ public Action DoorAttack(int client, int &buttons, int infectedClass)
 				{
 					case view_as<int>(ZC_TANK):
 					{
-						buttons &= IN_ATTACK;
+						buttons |= IN_ATTACK;
 						return Plugin_Changed;
 					}
 					case view_as<int>(ZC_HUNTER):
 					{
-						buttons &= IN_ATTACK2;
+						buttons |= IN_ATTACK2;
 						return Plugin_Changed;
 					}
 				}

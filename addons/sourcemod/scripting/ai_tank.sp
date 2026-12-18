@@ -33,6 +33,7 @@
 #define THROW_UNDERHEAD_POS_Z 33.38		// e 砖出手坐标
 #define THROW_OVERSHOULDER_POS_Z 93.58 	// 单手过头出手坐标
 #define THROW_OVERHEAD_POS_Z 104.01		// 双手过头出手坐标
+#define THROW_NOTOVERHEAD_POS_Z 40		// 秒砖出手坐标
 
 #define ATTACHMENT_NAME_RHAND "rhand"	// 右手骨骼挂载点名称
 
@@ -63,6 +64,8 @@ ConVar
 	g_cvBhopNoVision,
 	g_cvThrowMinDist,
 	g_cvThrowMaxDist,
+	g_cvThrowAutoAim,
+	g_cvThrowBackWatch,
 	g_cvAirVecModifyDegree,
 	g_cvAirVecModifyMaxDegree,
 	g_cvAirVecModifyInterval,
@@ -167,6 +170,8 @@ public void OnPluginStart() {
 	// tank is allowed to throw rock when he and his target are within the distance (ai_tank3_throw_min_dist, ai_tank3_throw_max_dist)
 	g_cvThrowMinDist = CreateConVar("ai_tank_throw_min_dist", "250", "允许扔石头的最小距离(小于这个距离不允许扔)", CVAR_FLAGS, true, 0.0);
 	g_cvThrowMaxDist = CreateConVar("ai_tank_throw_max_dist", "99999", "允许扔石头的最大距离(大于这个距离不允许扔)", CVAR_FLAGS, true, 0.0);
+	g_cvThrowAutoAim = CreateConVar("ai_tank_throw_auto_aim", "0", "允许扔石头时自动瞄准, 0=禁用, 1=启用", CVAR_FLAGS, true, 0.0, true, 1.0);
+	g_cvThrowBackWatch = CreateConVar("ai_tank_throw_back_watch", "0", "允许扔石头时看向后面, 0=禁用, 1=启用", CVAR_FLAGS, true, 0.0, true, 1.0);
 	// you can use the value of 'ai_tank3_climb_anim_rate' to accelerate the animation rate when tank is climbing over some obstacle
 	g_cvClimbAnimRate = CreateConVar("ai_tank_climb_anim_rate", "3.0", "Tank攀爬动画播放速率(是否加速攀爬动作, 1.0=正常倍速)", CVAR_FLAGS, true, 0.0);
 	// when tank throwing rock and his target is not visible, allow tank to switch target and throw to new survivor that is visible and closest to tank?
@@ -275,7 +280,7 @@ public Action OnPlayerRunCmd(int client, int& buttons, int& impulse, float vel[3
 	static int animSeq;
 	animSeq = GetEntProp(client, Prop_Send, "m_nSequence");
 	// 石头出手时, 选择最近的可视目标 (坦克与目标坐标连线间没有障碍挡住), 这里只做锁视角动作, 扔石头在 OnRockRelease 中处理
-	if (g_cvRockTargetAdjust.BoolValue && isMatchedSequence(animSeq, view_as<TankSequenceType>(tankSequence_Throw))) {
+	if (g_cvThrowAutoAim.BoolValue && g_cvRockTargetAdjust.BoolValue && isMatchedSequence(animSeq, view_as<TankSequenceType>(tankSequence_Throw))) {
 		static int newRockTarget;
 		newRockTarget = -1;
 
@@ -311,6 +316,13 @@ public Action OnPlayerRunCmd(int client, int& buttons, int& impulse, float vel[3
 		MakeVectorFromPoints(pos, targetPos, dir);
 		NormalizeVector(dir, dir);
 		GetVectorAngles(dir, dir);
+		
+		// 是否让克看向背后，来迷惑生还
+		if(g_cvThrowBackWatch.BoolValue)
+		{
+			dir[1] += 180;
+		}
+
 		TeleportEntity(client, NULL_VECTOR, dir, NULL_VECTOR);
 
 		if (IsValidSurvivor(aimTarget))
@@ -689,10 +701,7 @@ bool isMatchedSequence(int sequence, TankSequenceType seqType) {
 public Action L4D_OnCThrowActivate(int ability)
 {
 	int tankclient = GetEntPropEnt(ability, Prop_Data, "m_hOwnerEntity");
-	static float velVec[3], vel;
-	GetEntPropVector(tankclient, Prop_Data, "m_vecVelocity", velVec);
-	vel = SquareRoot(Pow(velVec[0], 2.0) + Pow(velVec[1], 2.0) + Pow(velVec[2], 2.0));
-	if (isAiTank(tankclient) && (!g_cvTankBhop.BoolValue || vel < 50) && GetEntProp(tankclient, Prop_Send, "m_zombieClass") == ZC_TANK)
+	if (isAiTank(tankclient) && GetEntProp(tankclient, Prop_Send, "m_zombieClass") == ZC_TANK)
 	{
 		RequestFrame(NextFrame_JumpRock, tankclient);
 	}
@@ -730,6 +739,8 @@ Action checkEnableThrow(int client, int& buttons, const float pos[3], const floa
 
 public Action L4D_TankRock_OnRelease(int tank, int rock, float vecPos[3], float vecAng[3], float vecVel[3], float vecRot[3]) {
 	if (!isAiTank(tank))
+		return Plugin_Continue;
+	if(!g_cvThrowAutoAim.BoolValue)
 		return Plugin_Continue;
 	if (!HasEntProp(rock, Prop_Data, "m_flGravity"))
 		return Plugin_Continue;
@@ -872,6 +883,8 @@ float calculateThrowAngle(int tank, int target, float vSpeed = 800.0, float g = 
 			pos[2] += THROW_OVERSHOULDER_POS_Z;
 		} case L4D2_ACT_SIGNAL_ADVANCE: {
 			pos[2] += THROW_OVERHEAD_POS_Z;
+		} default: {
+			pos[2] += THROW_NOTOVERHEAD_POS_Z;
 		}
 	}
 

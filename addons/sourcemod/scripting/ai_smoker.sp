@@ -29,6 +29,9 @@
 
 #define DEFAULT_TONGUE_RANGE						750.0
 
+// 性能：CommandABot 的下发间隔（秒）。原先每个 OnUpdate 都下发，导致 bot 反复重新寻路
+#define SMOKER_COMMAND_INTERVAL						0.3
+
 ConVar
 	g_cvPluginName,
 	g_cvEnableBhop,
@@ -38,8 +41,8 @@ ConVar
 	g_cvBhopMaxSpeed,
 	g_cvBhopMinDist,
 	g_cvBhopMaxDist,
-	g_cvBhopSideMinAng,
-	g_cvBhopSideMaxAng,
+	//g_cvBhopSideMinAng,
+	//g_cvBhopSideMaxAng,
 	g_cvAirVecModifyDegree,
 	g_cvBhopNoVisionMaxAng,
 	g_cvAirVecModifyMaxDegree,
@@ -58,7 +61,12 @@ float
 	g_fTongueRange;
 
 bool
-	g_bLateLoad;
+	g_bLateLoad,
+	g_bIsStartPulling[32];
+
+// 性能：可见性检测的 tick 计数，用于降低射线检测频率
+int
+	g_iVisibilityTick[MAXPLAYERS + 1];
 
 Logger log;
 
@@ -74,6 +82,7 @@ enum struct AiSmoker {
 	bool	m_bIsMove2ChangeTar;		// 是否是无技能追击时转换目标 (BehaviroMoveTo -> ChangeNewTarget)
 	float	m_vecMoveToPos[3];			// 当前无技能追击的目标位置
 	float	m_flLastMoveToTime;			// 上次移动到目标位置的时间, 用于更新追击位置
+	float	m_flLastCmdBotTime;			// 上次下发 CommandABot 的时间, 用于限频, 避免每帧重新寻路
 	float	m_flLastAirModifyTime;		// 上次防止连跳过头空中速度修正时间
 	bool	m_bIsVisible2Target;		// 当前目标是否可见
 	bool 	m_bToggleSide;				// 连跳时方向是否向左偏移, 若向左偏移, 则下次连跳向右偏移
@@ -84,6 +93,7 @@ enum struct AiSmoker {
 		this.m_bIsMove2ChangeTar = false;
 		this.m_vecMoveToPos = NULL_VECTOR;
 		this.m_flLastMoveToTime = 0.0;
+		this.m_flLastCmdBotTime = 0.0;
 		this.m_flLastAirModifyTime = 0.0;
 		this.m_bIsVisible2Target = false;
 		this.m_bToggleSide = false;
@@ -128,8 +138,8 @@ public void OnPluginStart() {
 	g_cvBhopMinDist = CreateConVar("ai_smoker3_bhop_min_dist", "75", "允许连跳的最小距离, 与目标距离小于这个值不允许连跳", CVAR_FLAGS, true, 0.0);
 	g_cvBhopMaxDist = CreateConVar("ai_smoker3_bhop_max_dist", "99999", "允许连跳的最大距离, 与目标距离大于这个值时不允许连跳", CVAR_FLAGS, true, 0.0);
 	// when Smoker bhop towards his target, the direction of velocity vector will deviate horizontally by [ai_smoker3_bhop_side_minang, ai_smoker3_bhop_side_maxang]
-	g_cvBhopSideMinAng = CreateConVar("ai_smoker3_bhop_side_minang", "0.0", "连跳时连跳方向最小左右侧偏角度", CVAR_FLAGS, true, 0.0, true, 180.0);
-	g_cvBhopSideMaxAng = CreateConVar("ai_smoker3_bhop_side_maxang", "0.0", "连跳时连跳方向最大左右侧偏角度", CVAR_FLAGS, true, 0.0, true, 180.0);
+	//g_cvBhopSideMinAng = CreateConVar("ai_smoker3_bhop_side_minang", "0.0", "连跳时连跳方向最小左右侧偏角度", CVAR_FLAGS, true, 0.0, true, 180.0);
+	//g_cvBhopSideMaxAng = CreateConVar("ai_smoker3_bhop_side_maxang", "0.0", "连跳时连跳方向最大左右侧偏角度", CVAR_FLAGS, true, 0.0, true, 180.0);
 	// when Smoker has no sight of any survivors, he is allowed to bhop when his speed vector and eye angle forward vector within this degree
 	g_cvBhopNoVisionMaxAng = CreateConVar("_ai_smoker3_bhop_nvis_maxang", "180.0", "无生还者视野时速度向量与视角前向向量在这个角度范围内, 允许连跳", CVAR_FLAGS, true, 0.0);
 	// when the angle that Smoker's speed vector and his direction vector towards the target is within (ai_smoker3_airvec_modify_degree, ai_smoker3_airvec_modify_degree_max), when Smoker is in air, Smoker will modify the speed vector at interval: ai_smoker3_airvec_modify_interval (this will push Smoker to his target direction)
@@ -155,9 +165,10 @@ public void OnPluginStart() {
 	char cvName[64];
 	g_cvPluginName.GetString(cvName, sizeof(cvName));
 	FormatEx(cvName, sizeof(cvName), "%s_log_level", cvName);
-	g_cvLogLevel = CreateConVar(cvName, "1", "日志记录级别, 1=关闭, 2=控制台输出, 4=log文件输出, 8=聊天框输出, 16=服务器控制台输出, 32=error文件输出, 数字相加", CVAR_FLAGS);
+	g_cvLogLevel = CreateConVar(cvName, "38", "日志记录级别, 1=关闭, 2=控制台输出, 4=log文件输出, 8=聊天框输出, 16=服务器控制台输出, 32=error文件输出, 数字相加", CVAR_FLAGS);
 
 	HookEvent("player_spawn", evtPlayerSpawn);
+	HookEvent("ability_use", Event_AbilityUse);
 
 	log = new Logger(PLUGIN_PREFIX, g_cvLogLevel.IntValue);
 
@@ -257,6 +268,14 @@ void evtPlayerSpawn(Event event, const char[] name, bool dontBroadcast) {
 		return;
 	
 	g_AiSmokers[client].initData();
+	g_bIsStartPulling[client] = false;
+}
+
+void Event_AbilityUse(Event event, const char[] name, bool dontBroadcast)
+{
+    int client = GetClientOfUserId(event.GetInt("userid"));
+    if (!isAiSmoker(client)) { return; }
+	g_bIsStartPulling[client] = true;
 }
 
 Action sndHookSmokerWarn(int clients[MAXPLAYERS], int& numClients, char sample[PLATFORM_MAX_PATH], int& entity,
@@ -281,6 +300,16 @@ public Action OnPlayerRunCmd(int client, int& buttons, int& impulse, float vel[3
 	if (!isAiSmoker(client))
 		return Plugin_Continue;
 
+	if (g_bIsStartPulling[client]) {
+		buttons &= ~IN_ATTACK;
+		buttons |= IN_ATTACK2;
+
+		g_bIsStartPulling[client] = false;
+		return Plugin_Changed;
+	}
+
+	buttons |= IN_ATTACK2;
+
 	static int target;
 	target = GetClientOfUserId(g_AiSmokers[client].m_iTarget);
 	if (!IsValidSurvivor(target) || !IsPlayerAlive(target))
@@ -291,9 +320,15 @@ public Action OnPlayerRunCmd(int client, int& buttons, int& impulse, float vel[3
 	GetClientEyePosition(target, targetPos);
 	dist = GetVectorDistance(pos, targetPos);
 	
+	// 性能：可见性检测内部有射线，改为每 2 tick 刷新一次，其余 tick 复用上次结果
 	static bool visible;
-	visible = L4D2_IsVisibleToPlayer(client, TEAM_INFECTED, 0, 0, targetPos);
-	g_AiSmokers[client].m_bIsVisible2Target = visible;
+	if ((g_iVisibilityTick[client]++ & 1) == 0) {
+		visible = L4D2_IsVisibleToPlayer(client, TEAM_INFECTED, 0, 0, targetPos);
+		g_AiSmokers[client].m_bIsVisible2Target = visible;
+	}
+	else {
+		visible = g_AiSmokers[client].m_bIsVisible2Target;
+	}
 
 	// 无法立刻攻击时, 判断是否允许进行连跳操作
 	checkeEnableBhop(client, target, buttons, pos, targetPos, dist, visible);
@@ -315,7 +350,7 @@ stock bool isTargetEnterAttackRange(int client, int target, const float dist) {
 	if (!g_AiSmokers[client].m_bIsVisible2Target)
 		return false;
 	// 保留一点余量
-	return dist <= (g_fTongueRange * 0.95);
+	return dist <= g_fTongueRange;
 }
 
 // ============================================================
@@ -424,7 +459,7 @@ Action checkeEnableBhop(int client, int target, int& buttons, const float pos[3]
 	GetEntPropVector(target, Prop_Data, "m_vecAbsVelocity", vTargetAbsVelVec);
 
 	if (IsClientOnGround(client) && nextTickPosCheck(client, visible)) {
-		static float vPredict[3], vDir[3], vFwd[3], vRight[3];
+		static float /*vPredict[3], */vDir[3], vFwd[3], vRight[3];
 		// 不可见目标的情况下, 使用当前速度向量角度进行连跳加速
 		//if (!visible) {
 			GetVectorAngles(vecVel, vDir);
@@ -708,10 +743,17 @@ Action onSmokerRetreatOnUpdate(BehaviorAction action, int actor, float interval,
 		return Plugin_Continue;
 
 	//log.debugAll("Retreat on update, Smoker(%N) target %N, change to move to %N", actor, target, target);
+	float now = GetEngineTime();
 	GetClientAbsOrigin(target, g_AiSmokers[actor].m_vecMoveToPos);
-	L4D2_CommandABot(actor, target, BOT_CMD_MOVE, g_AiSmokers[actor].m_vecMoveToPos);
+	// 性能：原先每个 OnUpdate（约每帧）都下发 CommandABot，会让 bot 不停地重新计算导航路径。
+	// 这里限制为每 SMOKER_COMMAND_INTERVAL 秒最多下发一次；m_flLastMoveToTime 的语义保持不变。
+	if (now - g_AiSmokers[actor].m_flLastCmdBotTime >= SMOKER_COMMAND_INTERVAL)
+	{
+		g_AiSmokers[actor].m_flLastCmdBotTime = now;
+		L4D2_CommandABot(actor, target, BOT_CMD_MOVE, g_AiSmokers[actor].m_vecMoveToPos);
+	}
 	// 记录最后一次移动命令时间，以便移动中切换目标时使用
-	g_AiSmokers[actor].m_flLastMoveToTime = GetEngineTime();
+	g_AiSmokers[actor].m_flLastMoveToTime = now;
 
 	// 这里不使用 action.Done() 保持当前行为树 BehaviorMoveTo<<SmokerRetreatToCover<<SmokerAttack
 	// 如果使用 action.Done() 就会变成 BehaviorMoveTo<<SmokerAttack
@@ -840,14 +882,12 @@ stock BehaviorAction createSmokerTongueVictim(int target) {
 stock int getClosestSurvivorAndValid(int smoker, int excludeTar = -1) {
 	if (!isAiSmoker(smoker))
 		return -1;
-	
-	static int target;
-	static float pos[3], targetPos[3];
-	static ArrayList targets;
-	if (!targets)
-		targets = new ArrayList(2);
 
+	// 性能：单趟遍历取最小值，不再每次调用都分配 ArrayList 并排序
+	static float pos[3], targetPos[3], dist;
 	GetClientAbsOrigin(smoker, pos);
+	int best = -1;
+	float bestDist = -1.0;
 	for (int i = 1; i <= MaxClients; i++) {
 		if (i == smoker || i == excludeTar)
 			continue;
@@ -855,16 +895,11 @@ stock int getClosestSurvivorAndValid(int smoker, int excludeTar = -1) {
 			continue;
 
 		GetClientAbsOrigin(i, targetPos);
-		targets.Set(targets.Push(GetVectorDistance(pos, targetPos)), i, 1);
+		dist = GetVectorDistance(pos, targetPos);
+		if (bestDist < 0.0 || dist < bestDist) {
+			bestDist = dist;
+			best = i;
+		}
 	}
-
-	if (targets.Length < 1) {
-		delete targets;
-		return -1;
-	}
-
-	SortADTArray(targets, Sort_Ascending, Sort_Float);
-	target = targets.Get(0, 1);
-	delete targets;
-	return target;
+	return best;
 }
